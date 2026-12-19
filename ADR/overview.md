@@ -35,3 +35,4 @@ Zasady pracy agentów AI z ADR-ami: [../agents.md](../agents.md).
 | 003 | [Lokalna baza SQLite z EF Core](records/003_lokalna-baza-sqlite-z-ef-core.md) | Zaakceptowany | 2026-12-17 |
 | 004 | [Hybrydowy model danych treningowych](records/004_hybrydowy-model-danych-treningowych.md) | Zaakceptowany | 2026-12-17 |
 | 005 | [Architektura MVVM i przygotowanie pod rozszerzenia](records/005_architektura-mvvm-i-przygotowanie-pod-rozszerzenia.md) | Zaakceptowany | 2026-12-17 |
+| 006 | [Relacyjny model danych treningowych (TPH)](records/006_relacyjny-model-danych-tph.md) | Proponowany | 2026-12-19 |
