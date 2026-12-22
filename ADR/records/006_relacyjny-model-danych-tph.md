@@ -2,15 +2,15 @@
 
 ## Status
 
-Proponowany
+Zaakceptowany
 
 ## Data
 
-2026-12-19
+2026-12-22 (akceptacja; propozycja: 2026-12-19)
 
 ## Autor
 
-Szymon Łuczak
+Szymon Łuczak, Dymitr Pryputniewicz
 
 ## Kontekst
 
@@ -23,9 +23,11 @@ Głównym argumentem ADR-004 było uniknięcie zmian schematu przy dodawaniu kol
 - **Dyskryminator nie trafia do konwertera**: `ValueConverter` widzi tylko swoją kolumnę, więc rozróżnienie typu na podstawie `TypSportu` (ADR-004, pkt 2) wymaga duplikowania dyskryminatora w JSON lub ręcznej deserializacji w repozytorium.
 - **Brak zapytań o szczegóły**: postęp w ćwiczeniu, suma kilometrów w miesiącu czy historia serii wymagają `json_extract` lub ładowania wszystkiego do pamięci. Przegląd postępów jest częścią wizji produktu (README).
 - **Kalistenika jest z natury relacyjna**: sesja → ćwiczenie → serie. Bez katalogu ćwiczeń nazwy są tekstem w JSON — literówki i zmiany nazw rozbijają historię.
-- **Trimming na Androidzie**: polimorficzna deserializacja `System.Text.Json` wymaga dodatkowo source generatora, by nie zawodziła w buildach Release.
+- **Trimming na Androidzie**: polimorficzna deserializacja `System.Text.Json` wymaga dodatkowo source generatora, by nie zawodziła w buildach Release. Przy modelu relacyjnym ten problem (uwaga z przeglądu do ADR-003) przestaje istnieć — nie ma polimorficznego JSON.
 
 Implementacja jeszcze nie istnieje — brak danych użytkowników do migracji, więc zmiana modelu jest teraz najtańsza.
+
+Pierwotna propozycja obejmowała również katalog ćwiczeń i konwencje danych. Zgodnie z zasadą „jeden ADR = jedna decyzja” zostały wydzielone do [ADR-007](007_katalog-cwiczen.md) (katalog ćwiczeń) i [ADR-008](008_konwencje-danych-i-identyfikatorow.md) (nazewnictwo, jednostki, identyfikatory, daty).
 
 **Rozważane alternatywy:**
 
@@ -36,47 +38,44 @@ Implementacja jeszcze nie istnieje — brak danych użytkowników do migracji, w
 
 ## Decyzja
 
-Dane treningowe są modelowane **relacyjnie**, z dziedziczeniem **TPH (Table-per-Hierarchy)** EF Core dla sesji.
+Dane treningowe są modelowane **relacyjnie**, z dziedziczeniem **TPH (Table-per-Hierarchy)** EF Core dla sesji. Typy identyfikatorów, dat i jednostek wynikają z [ADR-008](008_konwencje-danych-i-identyfikatorow.md).
 
 1. **`WorkoutSession`** (abstrakcyjna klasa bazowa, jedna tabela):
-   - `Id` — `Guid`, generowany przez `Guid.CreateVersion7()`,
-   - `Date` — `DateOnly`, dzień treningu w czasie lokalnym użytkownika (kalendarz grupuje po dniu, niezależnie od strefy czasowej),
+   - `Id` — `Guid` (v7),
+   - `Date` — `DateOnly`, dzień treningu w czasie lokalnym użytkownika,
    - `StartTime` — `TimeOnly?`, opcjonalna godzina,
    - `SportType` — dyskryminator TPH (`Running`, `Calisthenics`),
    - `Status` — enum (`Planned`, `InProgress`, `Completed`, `Skipped`),
-   - `DurationSeconds` — `int?`,
+   - `DurationSeconds` — `int?`, **faktyczny** czas trwania sesji; `null` dla sesji `Planned` (i `Skipped`), które nie mają jeszcze czasu faktycznego,
    - `Notes` — `string?`.
 
    Indeksy: `Date` oraz `(Date, SportType)`.
 
-2. **`RunningSession : WorkoutSession`** — kolumny w tej samej tabeli, wartości planowane i faktyczne obok siebie:
-   - `PlannedDistanceMeters`, `PlannedDurationSeconds`, `TargetPaceSecondsPerKm` (`int?`),
-   - `ActualDistanceMeters`, `ActualDurationSeconds` (`int?`).
+2. **`RunningSession : WorkoutSession`** — kolumny w tej samej tabeli:
+   - wartości planowane: `PlannedDistanceMeters`, `PlannedDurationSeconds`, `TargetPaceSecondsPerKm` (`int?`),
+   - wartości faktyczne: `ActualDistanceMeters` (`int?`); faktyczny czas biegu to `DurationSeconds` z klasy bazowej (brak osobnego pola `ActualDurationSeconds` — jedno źródło prawdy).
 
 3. **`CalisthenicsSession : WorkoutSession`** — szczegóły w tabelach podrzędnych:
-   - **`SessionExercise`**: `Id`, `SessionId` (FK, kaskadowe usuwanie), `ExerciseId` (FK), `Order`, `RestSeconds`,
+   - **`SessionExercise`**: `Id`, `SessionId` (FK, kaskadowe usuwanie), `ExerciseId` (FK do katalogu z [ADR-007](007_katalog-cwiczen.md), bez kaskady), `Order`, `RestSeconds`,
    - **`SetEntry`**: `Id`, `SessionExerciseId` (FK, kaskadowe usuwanie), `Order`, `PlannedReps?`, `PlannedDurationSeconds?`, `ActualReps?`, `ActualDurationSeconds?`, `AddedWeightGrams?`, `IsCompleted`.
 
-4. **`Exercise`** — katalog ćwiczeń: `Id`, `Name` (unikalny), `MeasureType` (`Reps` / `Time`), `IsArchived`. Ćwiczeń używanych w historii nie usuwa się — archiwizuje się je (FK z `SessionExercise` bez kaskady).
+4. **Planowane vs wykonane:** zaplanowany trening to sesja o statusie `Planned`; wartości faktyczne uzupełniane są podczas lub po treningu w tym samym wierszu (bieg) lub w tych samych wierszach `SetEntry` (kalistenika). Model planu opisuje [ADR-012](012_model-planu-treningowego.md).
 
-5. **Zasady wspólne:**
-   - identyfikatory w kodzie i schemacie bazy wyłącznie po angielsku,
-   - jednostki jako liczby całkowite w jednostkach podstawowych (metry, sekundy, gramy) — bez liczb zmiennoprzecinkowych w danych pomiarowych; formatowanie (km, min/km, kg) wyłącznie w warstwie prezentacji,
-   - zaplanowany trening to sesja o statusie `Planned`; wartości faktyczne uzupełniane są podczas lub po treningu.
+5. **Zmiana dyscypliny istniejącej sesji** nie jest obsługiwana jako edycja — EF Core nie pozwala zmienić typu encji w hierarchii TPH. W UI realizowane jest to jako usunięcie sesji i utworzenie nowej (z zachowaniem daty i notatek).
 
 6. **Dodanie nowej dyscypliny** = nowa podklasa `WorkoutSession` (+ ewentualne tabele podrzędne) + migracja wygenerowana przez EF Core.
 
-**Poza zakresem tej decyzji:** szablony planów (np. tydzień treningowy powtarzany cyklicznie, generujący sesje `Planned`) oraz odcinki/interwały biegowe — wymagają osobnych ADR-ów. Model nie blokuje żadnego z nich: szablony to nowe tabele z FK do `Exercise`, interwały — tabela `RunSegment` podrzędna do `RunningSession`.
+**Poza zakresem tej decyzji:** szablony planów cyklicznych (v2+, patrz [ADR-012](012_model-planu-treningowego.md)) oraz odcinki/interwały biegowe (v2+). Model nie blokuje żadnego z nich: szablony to nowe tabele z FK do `Exercise`, interwały — tabela `RunSegment` podrzędna do `RunningSession`.
 
 ## Konsekwencje
 
 - **Łatwiejsze:** zapytania o postępy i statystyki (historia serii danego ćwiczenia, kilometry w miesiącu) w czystym LINQ, tłumaczone na SQL i wykonywane w bazie.
 - **Łatwiejsze:** kalendarz nadal czyta jedną zindeksowaną tabelę `WorkoutSession`, bez złączeń i bez odczytu szczegółów.
-- **Łatwiejsze:** integralność wymuszana przez bazę (klucze obce, unikalność nazw ćwiczeń, kaskadowe usuwanie) zamiast wyłącznie w kodzie aplikacji.
+- **Łatwiejsze:** integralność wymuszana przez bazę (klucze obce, kaskadowe usuwanie) zamiast wyłącznie w kodzie aplikacji.
 - **Łatwiejsze:** brak `ValueConverter`/`ValueComparer`, `SchemaVersion`, kodu upcastingu i source generatora JSON — śledzenie zmian EF Core działa standardowo (odhaczenie serii = zmiana jednego wiersza `SetEntry`).
-- **Łatwiejsze:** katalog ćwiczeń porządkuje historię i umożliwia jej przegląd mimo zmiany nazwy ćwiczenia.
 - **Trudniejsze:** każda nowa dyscyplina wymaga migracji schematu; tabela `WorkoutSession` rośnie o kolumny podklas, puste (`NULL`) dla pozostałych dyscyplin.
-- **Trudniejsze:** kolumny podklas muszą być w bazie nullowalne — wymagalność pól konkretnej dyscypliny jest walidowana w C#, nie przez `NOT NULL`.
+- **Trudniejsze:** kolumny podklas muszą być w bazie nullowalne — wymagalność pól konkretnej dyscypliny (np. `DurationSeconds` dla sesji `Completed`) jest walidowana w C#, nie przez `NOT NULL`.
 - **Trudniejsze:** ładowanie sesji kalistenicznej wymaga `Include` dla `SessionExercise` i `SetEntry`.
+- **Trudniejsze:** zmiana dyscypliny sesji wymaga usunięcia i ponownego utworzenia rekordu.
 - **Ryzyko (akceptowane):** przy wielu dyscyplinach z wieloma polami tabela TPH staje się szeroka. Mitygacja: dyscypliny z rozbudowanymi szczegółami mogą trzymać je w tabelach podrzędnych (jak kalistenika), a przy realnym problemie możliwa zmiana strategii mapowania dla wybranej podklasy — w osobnym ADR.
-- **Ryzyko (akceptowane):** migracje SQLite zmieniające istniejące kolumny wymagają przebudowy tabeli. Mitygacja: przegląd każdej wygenerowanej migracji oraz kopia pliku bazy przed `Database.Migrate()`.
+- **Ryzyko (akceptowane):** migracje SQLite zmieniające istniejące kolumny wymagają przebudowy tabeli. Mitygacja: przegląd każdej wygenerowanej migracji oraz kopia pliku bazy przed `Database.Migrate()` ([ADR-011](011_kopie-zapasowe-eksport-i-import-bazy.md)).
