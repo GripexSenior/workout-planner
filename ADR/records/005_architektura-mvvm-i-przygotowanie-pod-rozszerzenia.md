@@ -2,7 +2,7 @@
 
 ## Status
 
-Zaakceptowany
+Zastąpiony przez [ADR-013](013_architektura-mvvm-z-serwisami-aplikacyjnymi.md)
 
 ## Data
 

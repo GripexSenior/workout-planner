@@ -2,7 +2,7 @@
 
 ## Status
 
-Zaakceptowany
+Zastąpiony przez [ADR-006](006_relacyjny-model-danych-tph.md)
 
 ## Data
 
